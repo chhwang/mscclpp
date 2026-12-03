@@ -32,8 +32,7 @@ __host__ __device__ constexpr uint64_t w8ActivationDescriptor(uint32_t base, int
 }
 
 __host__ __device__ constexpr uint32_t w8Instruction(int rows) {
-  // M=256, K-major BF16 A and B, FP32 C; N is rounded up to 16.
-  return (16u << 24) | (uint32_t((rows + 15) / 16 * 2) << 17) | (1u << 10) | (1u << 7) | (1u << 4);
+  return korpa::sm100::desc_idesc_bf16(2u, uint32_t(rows));
 }
 
 struct W8A16Mainloop {

@@ -67,7 +67,7 @@ MSCCLPP_DEVICE_INLINE void stageCheckRole(StageRole actual, StageRole expected) 
 
 MSCCLPP_DEVICE_INLINE void stageInit(uint64_t* bar, uint32_t arrivals) {
   const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(bar));
-  asm volatile("{\n\tmbarrier.init.shared::cta.b64 [%1], %0;\n}" ::"r"(arrivals), "r"(addr) : "memory");
+  korpa::sm100::mbar_init_cta(addr, arrivals);
 }
 
 template <int Slots>
@@ -83,41 +83,22 @@ MSCCLPP_DEVICE_INLINE void stageInitPair(StageStorage<Slots>& storage, uint32_t 
 
 MSCCLPP_DEVICE_INLINE void stageWait(const uint64_t* bar, uint32_t phase) {
   const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(bar));
-  const uint32_t ticks = 0x989680;
-  asm volatile(
-      "{\n\t.reg .pred P1;\n\tLAB_WAIT:\n\t"
-      "mbarrier.try_wait.parity.shared::cta.b64 P1, [%0], %1, %2;\n\t"
-      "@P1 bra DONE;\n\tbra LAB_WAIT;\n\tDONE:\n}" ::"r"(addr),
-      "r"(phase), "r"(ticks)
-      : "memory");
+  korpa::sm100::mbar_wait_parity_cta(addr, phase);
 }
 
 MSCCLPP_DEVICE_INLINE bool stageTryWait(const uint64_t* bar, uint32_t phase) {
   const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(bar));
-  uint32_t ready;
-  asm volatile(
-      "{\n\t.reg .pred P1;\n\tmbarrier.try_wait.parity.shared::cta.b64 P1, [%1], %2;\n\t"
-      "selp.b32 %0, 1, 0, P1;\n}"
-      : "=r"(ready)
-      : "r"(addr), "r"(phase)
-      : "memory");
-  return static_cast<bool>(ready);
+  return korpa::sm100::mbar_try_wait_parity_cta(addr, phase);
 }
 
 MSCCLPP_DEVICE_INLINE void stageArriveCluster(const uint64_t* bar, uint32_t target, uint32_t pred) {
   const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(bar));
-  if (pred) {
-    asm volatile(
-        "{\n\t.reg .b32 remAddr32;\n\tmapa.shared::cluster.u32 remAddr32, %0, %1;\n\t"
-        "mbarrier.arrive.shared::cluster.b64 _, [remAddr32];\n}" ::"r"(addr),
-        "r"(target)
-        : "memory");
-  }
+  if (pred) korpa::sm100::mbar_arrive_peer(addr, target);
 }
 
 MSCCLPP_DEVICE_INLINE void stageArriveLeader(const uint64_t* bar) {
-  const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(bar)) & 0xfeffffffu;
-  asm volatile("{\n\tmbarrier.arrive.shared::cluster.b64 _, [%0];\n}" ::"r"(addr) : "memory");
+  const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(bar));
+  korpa::sm100::mbar_arrive_leader_cta2(addr);
 }
 
 template <int ClusterSize>
@@ -125,16 +106,10 @@ MSCCLPP_DEVICE_INLINE void stageCommit(const uint64_t* bar, uint16_t mask) {
   const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(bar));
   if (electOneSync()) {
     if constexpr (ClusterSize == 2) {
-      asm volatile(
-          "{\n\t"
-          "tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;\n}" ::"r"(
-              addr),
-          "h"(mask)
-          : "memory");
+      korpa::sm100::umma_commit_cta2_mcast(addr, mask);
     } else {
       static_assert(ClusterSize == 1);
-      asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];" ::"r"(addr)
-                   : "memory");
+      korpa::sm100::umma_commit_cta1(addr);
     }
   }
 }

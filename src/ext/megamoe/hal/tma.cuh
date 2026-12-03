@@ -14,13 +14,14 @@
 #include <type_traits>
 
 #include "hal/arch.cuh"
+#include "hal/korpa/sm100/tma.cuh"
 
 namespace mscclpp::megamoe::hal {
 
 enum class TmaCacheHint : uint64_t {
-  EvictNormal = 0x1000000000000000ull,
-  EvictFirst = 0x12F0000000000000ull,
-  EvictLast = 0x14F0000000000000ull,
+  EvictNormal = korpa::sm100::kTmaL2EvictNormal,
+  EvictFirst = korpa::sm100::kTmaL2EvictFirst,
+  EvictLast = korpa::sm100::kTmaL2EvictLast,
 };
 
 struct TmaTile3 {
@@ -173,60 +174,30 @@ __host__ __device__ constexpr TmaTile3 w8ScaleTmaTile(int stage, int row, int kT
 
 #if defined(__CUDACC__)
 
-MSCCLPP_DEVICE_INLINE void prefetchTmaDescriptor(const CUtensorMap* desc) {
-  asm volatile("prefetch.tensormap [%0];" ::"l"(reinterpret_cast<uint64_t>(desc)) : "memory");
-}
+MSCCLPP_DEVICE_INLINE void prefetchTmaDescriptor(const CUtensorMap* desc) { korpa::sm100::tma_prefetch(desc); }
 
 template <int Group, bool Multicast = false, class Tile>
 MSCCLPP_DEVICE_INLINE void issueTma(const CUtensorMap* desc, const uint64_t* barrier, void* smem, Tile tile,
                                     TmaCacheHint hint, uint16_t mask = 0) {
   static_assert(Group == 1 || Group == 2);
-  const uint64_t map = reinterpret_cast<uint64_t>(desc);
   const uint32_t dst = static_cast<uint32_t>(__cvta_generic_to_shared(static_cast<uint8_t*>(smem) + tile.offsetBytes));
-  // In a two-CTA issue, either CTA updates leader CTA0's transaction bytes.
-  const uint32_t mbar =
-      static_cast<uint32_t>(__cvta_generic_to_shared(barrier)) & (Group == 2 ? 0xfeffffffu : 0xffffffffu);
+  const uint32_t mbar = static_cast<uint32_t>(__cvta_generic_to_shared(barrier));
   const uint64_t cache = static_cast<uint64_t>(hint);
-  const int32_t c0 = tile.c0;
-  const int32_t c1 = tile.c1;
-  const int32_t c2 = tile.c2;
   if constexpr (std::is_same_v<Tile, TmaTile3>) {
     static_assert(!Multicast);
     if constexpr (Group == 2) {
-      asm volatile(
-          "cp.async.bulk.tensor.3d.cta_group::2.shared::cluster.global.mbarrier::complete_tx::bytes.L2::cache_hint"
-          " [%0], [%1, {%3, %4, %5}], [%2], %6;" ::"r"(dst),
-          "l"(map), "r"(mbar), "r"(c0), "r"(c1), "r"(c2), "l"(cache)
-          : "memory");
+      korpa::sm100::tma_load_3d_cta2(dst, desc, mbar, tile.c0, tile.c1, tile.c2, cache);
     } else {
-      asm volatile(
-          "cp.async.bulk.tensor.3d.shared::cluster.global.mbarrier::complete_tx::bytes.L2::cache_hint"
-          " [%0], [%1, {%3, %4, %5}], [%2], %6;" ::"r"(dst),
-          "l"(map), "r"(mbar), "r"(c0), "r"(c1), "r"(c2), "l"(cache)
-          : "memory");
+      korpa::sm100::tma_load_3d_cta1(dst, desc, mbar, tile.c0, tile.c1, tile.c2, cache);
     }
   } else {
     static_assert(std::is_same_v<Tile, TmaTile4> && (!Multicast || Group == 2));
-    const int32_t c3 = tile.c3;
     if constexpr (Multicast) {
-      asm volatile(
-          "cp.async.bulk.tensor.4d.cta_group::2.shared::cluster.global.mbarrier::complete_tx::bytes."
-          "multicast::cluster.L2::cache_hint"
-          " [%0], [%1, {%4, %5, %6, %7}], [%2], %3, %8;" ::"r"(dst),
-          "l"(map), "r"(mbar), "h"(mask), "r"(c0), "r"(c1), "r"(c2), "r"(c3), "l"(cache)
-          : "memory");
+      korpa::sm100::tma_load_4d_cta2_mcast(dst, desc, mbar, mask, tile.c0, tile.c1, tile.c2, tile.c3, cache);
     } else if constexpr (Group == 2) {
-      asm volatile(
-          "cp.async.bulk.tensor.4d.cta_group::2.shared::cluster.global.mbarrier::complete_tx::bytes.L2::cache_hint"
-          " [%0], [%1, {%3, %4, %5, %6}], [%2], %7;" ::"r"(dst),
-          "l"(map), "r"(mbar), "r"(c0), "r"(c1), "r"(c2), "r"(c3), "l"(cache)
-          : "memory");
+      korpa::sm100::tma_load_4d_cta2(dst, desc, mbar, tile.c0, tile.c1, tile.c2, tile.c3, cache);
     } else {
-      asm volatile(
-          "cp.async.bulk.tensor.4d.shared::cluster.global.mbarrier::complete_tx::bytes.L2::cache_hint"
-          " [%0], [%1, {%3, %4, %5, %6}], [%2], %7;" ::"r"(dst),
-          "l"(map), "r"(mbar), "r"(c0), "r"(c1), "r"(c2), "r"(c3), "l"(cache)
-          : "memory");
+      korpa::sm100::tma_load_4d_cta1(dst, desc, mbar, tile.c0, tile.c1, tile.c2, tile.c3, cache);
     }
   }
 }

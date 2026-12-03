@@ -50,6 +50,18 @@ install(FILES
     hal/tma.cuh
     DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}/hal")
 install(FILES
+    hal/korpa/LICENSE
+    hal/korpa/README.md
+    DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}/hal/korpa")
+install(FILES
+    hal/korpa/sm100/alu.cuh
+    hal/korpa/sm100/sched.cuh
+    hal/korpa/sm100/sync.cuh
+    hal/korpa/sm100/tma.cuh
+    hal/korpa/sm100/tmem.cuh
+    hal/korpa/sm100/umma.cuh
+    DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}/hal/korpa/sm100")
+install(FILES
     kernels/sm100/collective.cuh
     kernels/sm100/megamoe_w4a8.cu
     kernels/sm100/megamoe_w8a16.cu

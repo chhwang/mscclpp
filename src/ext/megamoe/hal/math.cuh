@@ -9,21 +9,18 @@
 #include <mscclpp/gpu_data_types.hpp>
 
 #include "hal/arch.cuh"
+#include "hal/korpa/sm100/alu.cuh"
 
 namespace mscclpp::megamoe::hal {
 
 template <class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE float approxEx2F32(float x) {
-  float out;
-  asm("ex2.approx.ftz.f32 %0, %1;" : "=f"(out) : "f"(x));
-  return out;
+  return korpa::sm100::math_ex2_f32_approx(x);
 }
 
 template <class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE float approxRcpF32(float x) {
-  float out;
-  asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(out) : "f"(x));
-  return out;
+  return korpa::sm100::math_rcp_f32_approx(x);
 }
 
 template <class Arch = ActiveArch>

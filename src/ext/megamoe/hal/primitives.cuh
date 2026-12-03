@@ -12,6 +12,8 @@
 #include <type_traits>
 
 #include "hal/arch.cuh"
+#include "hal/korpa/sm100/sched.cuh"
+#include "hal/korpa/sm100/sync.cuh"
 
 namespace mscclpp::megamoe::hal {
 
@@ -115,7 +117,7 @@ MSCCLPP_DEVICE_INLINE uint32_t loadVolatileU32(const void* address) {
   return bits;
 }
 
-MSCCLPP_DEVICE_INLINE void fenceAsyncProxyGlobal() { asm volatile("fence.proxy.async.global;" ::: "memory"); }
+MSCCLPP_DEVICE_INLINE void fenceAsyncProxyGlobal() { korpa::sm100::fence_async_global(); }
 
 MSCCLPP_DEVICE_INLINE uint64_t readGlobalTimerNs() {
   uint64_t timestamp;
@@ -123,9 +125,9 @@ MSCCLPP_DEVICE_INLINE uint64_t readGlobalTimerNs() {
   return timestamp;
 }
 
-MSCCLPP_DEVICE_INLINE void triggerProgrammaticLaunchCompletion() { cudaTriggerProgrammaticLaunchCompletion(); }
+MSCCLPP_DEVICE_INLINE void triggerProgrammaticLaunchCompletion() { korpa::sm100::pdl_launch(); }
 
-MSCCLPP_DEVICE_INLINE void waitProgrammaticLaunchDependency() { cudaGridDependencySynchronize(); }
+MSCCLPP_DEVICE_INLINE void waitProgrammaticLaunchDependency() { korpa::sm100::pdl_wait(); }
 
 }  // namespace mscclpp::megamoe::hal
 

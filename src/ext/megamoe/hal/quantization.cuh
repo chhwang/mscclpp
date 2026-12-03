@@ -12,6 +12,7 @@
 #include <type_traits>
 
 #include "hal/arch.cuh"
+#include "hal/korpa/sm100/alu.cuh"
 
 namespace mscclpp::megamoe::hal {
 
@@ -61,9 +62,7 @@ MSCCLPP_DEVICE_INLINE mscclpp::f32x8 dequantizeE4M3x8(uint2 raw) {
 
 template <class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE uint32_t expandE8M0ScalePairPacked(uint16_t scales) {
-  uint32_t expanded;
-  asm("cvt.rn.bf16x2.ue8m0x2 %0, %1;" : "=r"(expanded) : "h"(scales));
-  return expanded;
+  return korpa::sm100::cvt_ue8m0x2_to_bf16x2(scales);
 }
 
 template <class Arch = ActiveArch>
@@ -74,24 +73,12 @@ MSCCLPP_DEVICE_INLINE uint32_t expandE8M0ScalePair(uint8_t scale) {
 
 template <class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE uint32_t cvtE4M3x2ToBf16x2(uint16_t weights) {
-  uint32_t decoded;
-#if __CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 3)
-  asm("cvt.rn.bf16x2.e4m3x2 %0, %1;" : "=r"(decoded) : "h"(weights));
-#else
-  // Widen E4M3 -> FP16 -> FP32 -> BF16 while preserving packed operand order.
-  uint32_t halfPair;
-  asm volatile("{\ncvt.rn.f16x2.e4m3x2 %0, %1;\n}\n" : "=r"(halfPair) : "h"(weights));
-  const float2 values = __half22float2(__half2(mscclpp::bit_cast<__half2_raw>(halfPair)));
-  asm("cvt.rn.bf16x2.f32 %0, %1, %2;\n" : "=r"(decoded) : "f"(values.y), "f"(values.x));
-#endif
-  return decoded;
+  return korpa::sm100::cvt_e4m3x2_to_bf16x2(weights);
 }
 
 template <class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE uint32_t mulBf16x2(uint32_t a, uint32_t b) {
-  uint32_t result;
-  asm("mul.rn.bf16x2 %0, %1, %2;" : "=r"(result) : "r"(a), "r"(b));
-  return result;
+  return korpa::sm100::math_mul_bf16x2(a, b);
 }
 
 template <class Arch = ActiveArch>
