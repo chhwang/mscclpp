@@ -4,101 +4,124 @@
 #ifndef MSCCLPP_EXT_MEGAMOE_HAL_TCGEN05_CUH_
 #define MSCCLPP_EXT_MEGAMOE_HAL_TCGEN05_CUH_
 
-#include <cutlass/arch/barrier.h>
-#include <cutlass/arch/reg_reconfig.h>
-
 #include <cstdint>
-#include <cute/arch/tmem_allocator_sm100.hpp>
-#include <cute/tensor.hpp>
+#include <mscclpp/device.hpp>
 
 #include "hal/arch.cuh"
 
 namespace mscclpp::megamoe::hal {
 
-using ClusterBarrier = cutlass::arch::ClusterBarrier;
-using ReservedBarrier = cutlass::arch::ReservedNamedBarriers;
+using ClusterBarrier = uint64_t;
 
-inline constexpr ReservedBarrier EpilogueBarrierId = ReservedBarrier::EpilogueBarrier;
-inline constexpr ReservedBarrier TransformBarrierId = ReservedBarrier::TransformBarrier;
+// Hardware named-barrier IDs.
+inline constexpr uint32_t EpilogueBarrierId = 1u;
+inline constexpr uint32_t TransformBarrierId = 3u;
+inline constexpr uint32_t FirstUserBarrierId = 8u;
 
-template <int ClusterSize>
-using TmemAllocator = cute::conditional_t<ClusterSize == 1, cute::TMEM::Allocator1Sm, cute::TMEM::Allocator2Sm>;
+template <int TileN = 128>
+__host__ __device__ constexpr uint32_t accumulatorStage(uint32_t base, int stage) {
+  return base + uint32_t(TileN * stage);
+}
 
-MSCCLPP_DEVICE_INLINE void clusterSync() { cute::cluster_sync(); }
+#if defined(__CUDACC__)
 
-MSCCLPP_DEVICE_INLINE dim3 blockIdInCluster() { return cute::block_id_in_cluster(); }
+MSCCLPP_DEVICE_INLINE void clusterSync() {
+  asm volatile("barrier.cluster.arrive.aligned;" ::);
+  asm volatile("barrier.cluster.wait.aligned;" ::);
+}
 
-MSCCLPP_DEVICE_INLINE bool electOneSync() { return cute::elect_one_sync(); }
+MSCCLPP_DEVICE_INLINE uint32_t clusterRank() {
+  uint32_t rank;
+  asm volatile("mov.u32 %0, %%cluster_ctarank;" : "=r"(rank));
+  return rank;
+}
 
-MSCCLPP_DEVICE_INLINE void fenceBarrierInit() { cutlass::arch::fence_barrier_init(); }
+MSCCLPP_DEVICE_INLINE dim3 blockIdInCluster() {
+  uint32_t x, y, z;
+  asm volatile("mov.u32 %0, %%cluster_ctaid.x;" : "=r"(x));
+  asm volatile("mov.u32 %0, %%cluster_ctaid.y;" : "=r"(y));
+  asm volatile("mov.u32 %0, %%cluster_ctaid.z;" : "=r"(z));
+  return {x, y, z};
+}
 
-MSCCLPP_DEVICE_INLINE void fenceAsyncShared() { cutlass::arch::fence_view_async_shared(); }
+MSCCLPP_DEVICE_INLINE bool electOneSync() {
+  uint32_t pred = 0;
+  uint32_t lane = 0;
+  asm volatile(
+      "{\n\t.reg .b32 rx;\n\t.reg .pred px;\n\t"
+      "elect.sync rx|px, %2;\n\t@px mov.s32 %1, 1;\n\tmov.s32 %0, rx;\n}"
+      : "+r"(lane), "+r"(pred)
+      : "r"(0xffffffffu));
+  return pred != 0u;
+}
 
-MSCCLPP_DEVICE_INLINE void fenceTmemLoad() { cutlass::arch::fence_view_async_tmem_load(); }
+MSCCLPP_DEVICE_INLINE void fenceBarrierInit() { asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory"); }
 
-MSCCLPP_DEVICE_INLINE void fenceTmemStore() { cutlass::arch::fence_view_async_tmem_store(); }
+MSCCLPP_DEVICE_INLINE void fenceAsyncShared() { asm volatile("fence.proxy.async.shared::cta;" ::: "memory"); }
+
+MSCCLPP_DEVICE_INLINE void fenceTmemLoad() { asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory"); }
+
+MSCCLPP_DEVICE_INLINE void fenceTmemStore() { asm volatile("tcgen05.wait::st.sync.aligned;" ::: "memory"); }
 
 template <uint32_t RegCount>
 MSCCLPP_DEVICE_INLINE void regAlloc() {
-  cutlass::arch::warpgroup_reg_alloc<RegCount>();
+#if !defined(CUDA_CTA_RECONFIG_ACTIVATED) || CUDA_CTA_RECONFIG_ACTIVATED
+  asm volatile("setmaxnreg.inc.sync.aligned.u32 %0;" ::"n"(RegCount));
+#endif
 }
 
 template <uint32_t RegCount>
 MSCCLPP_DEVICE_INLINE void regDealloc() {
-  cutlass::arch::warpgroup_reg_dealloc<RegCount>();
+#if !defined(CUDA_CTA_RECONFIG_ACTIVATED) || CUDA_CTA_RECONFIG_ACTIVATED
+  asm volatile("setmaxnreg.dec.sync.aligned.u32 %0;" ::"n"(RegCount));
+#endif
 }
 
-template <class BarrierId>
-MSCCLPP_DEVICE_INLINE void namedBarrierSync(int numThreads, BarrierId barrierId) {
-  cutlass::arch::NamedBarrier::sync(numThreads, barrierId);
+MSCCLPP_DEVICE_INLINE void namedBarrierSync(int numThreads, uint32_t barrierId) {
+  asm volatile("bar.sync %0, %1;" ::"r"(barrierId), "r"(numThreads) : "memory");
 }
 
-template <class BarrierId>
-MSCCLPP_DEVICE_INLINE void namedBarrierArrive(int numThreads, BarrierId barrierId) {
-  cutlass::arch::NamedBarrier::arrive(numThreads, barrierId);
+MSCCLPP_DEVICE_INLINE void namedBarrierArrive(int numThreads, uint32_t barrierId) {
+  asm volatile("bar.arrive %0, %1;" ::"r"(barrierId), "r"(numThreads) : "memory");
 }
 
-template <class BarrierPtr>
-MSCCLPP_DEVICE_INLINE uint32_t testClusterBarrierWait(BarrierPtr barrier, uint32_t phase, uint32_t pred) {
-  return cutlass::arch::ClusterBarrier::test_wait(barrier, phase, pred);
+MSCCLPP_DEVICE_INLINE uint32_t testClusterBarrierWait(const uint64_t* barrier, uint32_t phase, uint32_t pred = 1u) {
+  const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(barrier));
+  uint32_t ready;
+  asm volatile(
+      "{\n\t.reg .pred P1;\n\t.reg .pred P2;\n\tsetp.eq.u32 P2, %3, 1;\n\t"
+      "@P2 mbarrier.test_wait.parity.shared::cta.b64 P1, [%1], %2;\n\t"
+      "selp.b32 %0, 1, 0, P1;\n}"
+      : "=r"(ready)
+      : "r"(addr), "r"(phase), "r"(pred)
+      : "memory");
+  return ready;
 }
 
-template <class BarrierPtr>
-MSCCLPP_DEVICE_INLINE void arriveAndExpectTx(BarrierPtr barrier, uint32_t txBytes) {
-  cutlass::arch::ClusterTransactionBarrier::arrive_and_expect_tx(barrier, txBytes);
+MSCCLPP_DEVICE_INLINE void arriveAndExpectTx(const uint64_t* barrier, uint32_t txBytes) {
+  const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(barrier));
+  asm volatile("{\n\tmbarrier.arrive.expect_tx.shared::cta.b64 _, [%1], %0;\n}" ::"r"(txBytes), "r"(addr) : "memory");
 }
 
-template <int Stages, class FullBarrier, class EmptyBarrier>
-MSCCLPP_DEVICE_INLINE void initBarrierArrayPairAligned(FullBarrier& fullBarriers, EmptyBarrier& emptyBarriers,
-                                                       int producerCount, int consumerCount) {
-  cutlass::arch::detail::initialize_barrier_array_pair_aligned<FullBarrier, EmptyBarrier, Stages>(
-      fullBarriers, emptyBarriers, producerCount, consumerCount);
-}
+template <int ClusterSize>
+struct TmemAllocator {
+  static_assert(ClusterSize == 1 || ClusterSize == 2);
 
-template <class TiledMma>
-MSCCLPP_DEVICE_INLINE void setMmaRuntimeN(TiledMma& tiledMma, int validRows) {
-  tiledMma.idesc_.n_dim_ = ((validRows + 15) / 16 * 16) >> 3;
-}
+  MSCCLPP_DEVICE_INLINE void allocate(int columns, uint32_t* dst) {
+    const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(dst));
+    asm volatile("tcgen05.alloc.cta_group::%2.sync.aligned.shared::cta.b32 [%0], %1;" ::"r"(addr), "r"(columns),
+                 "n"(ClusterSize));
+  }
 
-template <class TiledMma>
-MSCCLPP_DEVICE_INLINE void resetMmaAccumulate(TiledMma& tiledMma) {
-  tiledMma.accumulate_ = cute::UMMA::ScaleOut::Zero;
-}
+  MSCCLPP_DEVICE_INLINE void free(uint32_t tmem, int columns) {
+    asm volatile("{\n\ttcgen05.dealloc.cta_group::%2.sync.aligned.b32 %0, %1;\n}" ::"r"(tmem), "r"(columns),
+                 "n"(ClusterSize));
+  }
 
-template <class TiledMma>
-MSCCLPP_DEVICE_INLINE void enableMmaAccumulate(TiledMma& tiledMma) {
-  tiledMma.accumulate_ = cute::UMMA::ScaleOut::One;
-}
-
-template <class TiledMma>
-MSCCLPP_DEVICE_INLINE uint32_t makeMmaInstrDesc(const TiledMma& tiledMma) {
-  return uint32_t(cute::UMMA::make_runtime_instr_desc<>(tiledMma.idesc_) >> 32);
-}
-
-template <class TiledMma>
-MSCCLPP_DEVICE_INLINE uint32_t makeMmaInstrDesc(const TiledMma& tiledMma, uint32_t scaleA, uint32_t scaleB) {
-  return uint32_t(cute::UMMA::make_runtime_instr_desc_block_scaled<>(tiledMma.idesc_, scaleA, scaleB) >> 32);
-}
+  MSCCLPP_DEVICE_INLINE void release_allocation_lock() {
+    asm volatile("tcgen05.relinquish_alloc_permit.cta_group::%0.sync.aligned;" ::"n"(ClusterSize));
+  }
+};
 
 template <class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE void issueMmaF16(uint32_t destination, uint32_t weightAddress, uint64_t activationDescriptor,
@@ -134,45 +157,68 @@ MSCCLPP_DEVICE_INLINE void issueMmaBlockScaled(uint32_t destination, uint64_t de
   }
 }
 
-template <int CtaTileM, int ChunkTokens, int ReadTokens, class Arch = ActiveArch, class Matrix>
-MSCCLPP_DEVICE_INLINE auto loadFc1Accumulators(const Matrix& matrix, int tokenOffset, int readerGroup, int readerThread,
-                                               int validRows) {
-  using namespace cute;
-  auto acc = local_tile(matrix, make_shape(Int<CtaTileM>{}, Int<ReadTokens>{}),
-                        make_coord(0, tokenOffset / ReadTokens + readerGroup));
-  auto copyOp = make_tmem_copy(SM100_TMEM_LOAD_32dp32b8x{}, acc);
-  auto threadCopy = copyOp.get_slice(readerThread);
-  auto source = threadCopy.partition_S(acc);
-  auto identity = make_identity_tensor(make_shape(Int<CtaTileM>{}, Int<ChunkTokens>{}));
-  auto readIdentity = local_tile(identity, make_shape(Int<CtaTileM>{}, Int<ReadTokens>{}), make_coord(0, readerGroup));
-  auto coordinates = threadCopy.partition_D(readIdentity);
-  auto values = make_tensor<float>(shape(coordinates));
-  if (readerGroup * ReadTokens < validRows) copy(copyOp, source, values);
-  fenceTmemLoad();
-  return values;
+template <int ClusterSize, class Arch = ActiveArch>
+MSCCLPP_DEVICE_INLINE void copyScaleAtomToTmem(uint32_t tmemAddress, uint64_t smemDescriptor) {
+  static_assert(ClusterSize == 1 || ClusterSize == 2);
+  if constexpr (ClusterSize == 1) {
+    asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;" ::"r"(tmemAddress), "l"(smemDescriptor));
+  } else {
+    asm volatile("tcgen05.cp.cta_group::2.32x128b.warpx4 [%0], %1;" ::"r"(tmemAddress), "l"(smemDescriptor));
+  }
+}
+
+template <class Arch = ActiveArch>
+MSCCLPP_DEVICE_INLINE void storeTmem32x32b8x(uint32_t tmemAddress, const uint32_t (&words)[8]) {
+  asm volatile("tcgen05.st.sync.aligned.32x32b.x8.b32 [%0], {%1,%2,%3,%4,%5,%6,%7,%8};" ::"r"(tmemAddress),
+               "r"(words[0]), "r"(words[1]), "r"(words[2]), "r"(words[3]), "r"(words[4]), "r"(words[5]), "r"(words[6]),
+               "r"(words[7]));
+}
+
+template <int ReadTokens, class Arch = ActiveArch>
+MSCCLPP_DEVICE_INLINE void loadFc1Accumulators(uint32_t address, uint32_t (&values)[ReadTokens]) {
+  static_assert(ReadTokens == 8 || ReadTokens == 16 || ReadTokens == 32);
+#pragma unroll
+  for (int token = 0; token < ReadTokens; token += 8) {
+    asm volatile("tcgen05.ld.sync.aligned.32x32b.x8.b32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8];\n"
+                 : "=r"(values[token]), "=r"(values[token + 1]), "=r"(values[token + 2]), "=r"(values[token + 3]),
+                   "=r"(values[token + 4]), "=r"(values[token + 5]), "=r"(values[token + 6]), "=r"(values[token + 7])
+                 : "r"(address + token));
+  }
 }
 
 // 16-datapath TMEM loads return stmatrix fragments: for each 8-column group, thread t receives lanes t/4 and
 // t/4 + 8 at columns 2(t%4) and 2(t%4) + 1.
 template <int Groups, class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE void loadFc2Accumulators(uint32_t address, uint32_t (&data)[4 * Groups]) {
-  using namespace cute;
   if constexpr (Groups == 4) {
-    SM100_TMEM_LOAD_16dp256b4x::copy(address, data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7],
-                                     data[8], data[9], data[10], data[11], data[12], data[13], data[14], data[15]);
+    asm volatile(
+        "tcgen05.ld.sync.aligned.16x256b.x4.b32 {%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15}, [%16];"
+        : "=r"(data[0]), "=r"(data[1]), "=r"(data[2]), "=r"(data[3]), "=r"(data[4]), "=r"(data[5]), "=r"(data[6]),
+          "=r"(data[7]), "=r"(data[8]), "=r"(data[9]), "=r"(data[10]), "=r"(data[11]), "=r"(data[12]), "=r"(data[13]),
+          "=r"(data[14]), "=r"(data[15])
+        : "r"(address));
   } else if constexpr (Groups == 2) {
-    SM100_TMEM_LOAD_16dp256b2x::copy(address, data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
+    asm volatile("tcgen05.ld.sync.aligned.16x256b.x2.b32 {%0,%1,%2,%3,%4,%5,%6,%7}, [%8];"
+                 : "=r"(data[0]), "=r"(data[1]), "=r"(data[2]), "=r"(data[3]), "=r"(data[4]), "=r"(data[5]),
+                   "=r"(data[6]), "=r"(data[7])
+                 : "r"(address));
   } else {
     static_assert(Groups == 1);
-    SM100_TMEM_LOAD_16dp256b1x::copy(address, data[0], data[1], data[2], data[3]);
+    asm volatile("tcgen05.ld.sync.aligned.16x256b.x1.b32 {%0,%1,%2,%3}, [%4];"
+                 : "=r"(data[0]), "=r"(data[1]), "=r"(data[2]), "=r"(data[3])
+                 : "r"(address));
   }
 }
 
 template <class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE void storeMatrixTileTranspose(uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3,
                                                     void* dstShared16B) {
-  cute::SM90_U16x8_STSM_T::copy(w0, w1, w2, w3, *reinterpret_cast<cute::uint128_t*>(dstShared16B));
+  const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(dstShared16B));
+  asm volatile("stmatrix.sync.aligned.x4.trans.m8n8.shared.b16 [%0], {%1,%2,%3,%4};" ::"r"(addr), "r"(w0), "r"(w1),
+               "r"(w2), "r"(w3));
 }
+
+#endif  // defined(__CUDACC__)
 
 }  // namespace mscclpp::megamoe::hal
 

@@ -4,9 +4,7 @@
 #ifndef MSCCLPP_EXT_MEGAMOE_HAL_QUANTIZATION_CUH_
 #define MSCCLPP_EXT_MEGAMOE_HAL_QUANTIZATION_CUH_
 
-#if !(__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 3))
-#include <cutlass/numeric_conversion.h>
-#endif
+#include <cuda_fp16.h>
 
 #include <cstdint>
 #include <mscclpp/gpu_data_types.hpp>
@@ -80,10 +78,11 @@ MSCCLPP_DEVICE_INLINE uint32_t cvtE4M3x2ToBf16x2(uint16_t weights) {
 #if __CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 3)
   asm("cvt.rn.bf16x2.e4m3x2 %0, %1;" : "=r"(decoded) : "h"(weights));
 #else
-  using Weight = cutlass::float_e4m3_t;
-  using PackedWeights = cutlass::Array<Weight, 2>;
-  decoded = cuda::std::bit_cast<uint32_t>(
-      cutlass::NumericArrayConverter<cutlass::bfloat16_t, Weight, 2>{}(cuda::std::bit_cast<PackedWeights>(weights)));
+  // Widen E4M3 -> FP16 -> FP32 -> BF16 while preserving packed operand order.
+  uint32_t halfPair;
+  asm volatile("{\ncvt.rn.f16x2.e4m3x2 %0, %1;\n}\n" : "=r"(halfPair) : "h"(weights));
+  const float2 values = __half22float2(__half2(mscclpp::bit_cast<__half2_raw>(halfPair)));
+  asm("cvt.rn.bf16x2.f32 %0, %1, %2;\n" : "=r"(decoded) : "f"(values.y), "f"(values.x));
 #endif
   return decoded;
 }

@@ -4,6 +4,7 @@
 #ifndef MSCCLPP_EXT_MEGAMOE_HAL_PRIMITIVES_CUH_
 #define MSCCLPP_EXT_MEGAMOE_HAL_PRIMITIVES_CUH_
 
+#include <cassert>
 #include <cstdint>
 #include <mscclpp/bulk_device.hpp>
 #include <mscclpp/gpu_utils.hpp>
@@ -13,6 +14,45 @@
 #include "hal/arch.cuh"
 
 namespace mscclpp::megamoe::hal {
+
+// Positive-divisor / nonnegative-dividend fast integer division for task scheduling and combine indexing.
+struct TaskDivmod {
+  int32_t divisor = 1;
+  uint32_t multiplier = 0;
+  uint32_t shiftRight = 0;
+
+  constexpr TaskDivmod() = default;
+  explicit constexpr TaskDivmod(int divisor_) : divisor(divisor_) {
+    assert(divisor > 0);
+    if (divisor == 1) return;
+    unsigned p = 31;
+    for (uint32_t v = uint32_t(divisor - 1); v != 0; v >>= 1) ++p;
+    multiplier = uint32_t(((1ull << p) + uint32_t(divisor) - 1) / uint32_t(divisor));
+    shiftRight = p - 32;
+  }
+
+#if defined(__CUDACC__)
+  __host__ __device__ __forceinline__
+#endif
+      int
+      div(int dividend) const {
+#if defined(__CUDA_ARCH__)
+    return divisor != 1 ? int(__umulhi(uint32_t(dividend), multiplier) >> shiftRight) : dividend;
+#else
+    return divisor != 1 ? int(((uint64_t(uint32_t(dividend)) * multiplier) >> 32) >> shiftRight) : dividend;
+#endif
+  }
+
+#if defined(__CUDACC__)
+  __host__ __device__ __forceinline__
+#endif
+      void
+      operator()(int& quotient, int& remainder, int dividend) const {
+    quotient = div(dividend);
+    remainder = dividend - quotient * divisor;
+  }
+};
+static_assert(sizeof(TaskDivmod) == 12 && alignof(TaskDivmod) == 4);
 
 constexpr int64_t SpinLimit = 1000000000;
 
