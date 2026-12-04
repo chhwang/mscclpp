@@ -11,24 +11,6 @@ if(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS "13.0")
     message(FATAL_ERROR "Native MegaMoE requires CUDA nvcc/ptxas >=13.0.")
 endif()
 
-set(MSCCLPP_MEGAMOE_CUTLASS_ROOT "" CACHE PATH "CUTLASS source directory for native MegaMoE")
-if(NOT MSCCLPP_MEGAMOE_CUTLASS_ROOT)
-    include(FetchContent)
-    FetchContent_Declare(megamoe_cutlass
-        GIT_REPOSITORY https://github.com/NVIDIA/cutlass.git
-        GIT_TAG 147295a3d4b75f3aeff247c25b8927cea9a7006a
-    )
-    FetchContent_GetProperties(megamoe_cutlass)
-    if(NOT megamoe_cutlass_POPULATED)
-        FetchContent_Populate(megamoe_cutlass)
-    endif()
-    set(MSCCLPP_MEGAMOE_CUTLASS_ROOT "${megamoe_cutlass_SOURCE_DIR}")
-endif()
-if(NOT EXISTS "${MSCCLPP_MEGAMOE_CUTLASS_ROOT}/include/cutlass/gemm/collective/sm100_blockscaled_mma_warpspecialized.hpp" OR
-   NOT EXISTS "${MSCCLPP_MEGAMOE_CUTLASS_ROOT}/include/cutlass/gemm/collective/sm100_mma_warpspecialized_mixed_input.hpp")
-    message(FATAL_ERROR "MegaMoE needs CUTLASS with the SM100 block-scaled and mixed-input collectives. Set MSCCLPP_MEGAMOE_CUTLASS_ROOT.")
-endif()
-
 add_library(mscclpp_megamoe SHARED
     runtime.cc
     kernels/sm100/megamoe_w8a16.cu
@@ -41,7 +23,6 @@ target_include_directories(mscclpp_megamoe PUBLIC
     $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/include>
 )
 target_include_directories(mscclpp_megamoe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_include_directories(mscclpp_megamoe SYSTEM PRIVATE "${MSCCLPP_MEGAMOE_CUTLASS_ROOT}/include")
 target_compile_options(mscclpp_megamoe PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr;--expt-extended-lambda>
 )
@@ -55,18 +36,35 @@ set_target_properties(mscclpp_megamoe PROPERTIES
     INSTALL_RPATH "$ORIGIN"
 )
 install(TARGETS mscclpp_megamoe LIBRARY DESTINATION ${INSTALL_PREFIX}/lib)
-install(FILES LICENSE.cutlass DESTINATION ${INSTALL_PREFIX}/licenses/mscclpp_megamoe)
 
 set(MEGAMOE_JIT_INSTALL_DIR "${INSTALL_PREFIX}/share/mscclpp/megamoe")
-install(FILES megamoe_launch.cu megamoe_jit.cu LICENSE.cutlass "${PROJECT_SOURCE_DIR}/LICENSE"
+install(FILES megamoe_launch.cu megamoe_jit.cu "${PROJECT_SOURCE_DIR}/LICENSE"
     DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}")
 install(FILES
     hal/arch.cuh
     hal/math.cuh
+    hal/pipeline.cuh
     hal/primitives.cuh
     hal/quantization.cuh
     hal/tcgen05.cuh
+    hal/tma.cuh
     DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}/hal")
+install(FILES
+    hal/korpa/LICENSE
+    hal/korpa/README.md
+    hal/korpa/debug.hpp
+    hal/korpa/version.hpp
+    DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}/hal/korpa")
+install(FILES
+    hal/korpa/sm100/alu.hpp
+    hal/korpa/sm100/host.hpp
+    hal/korpa/sm100/loops.hpp
+    hal/korpa/sm100/sched.hpp
+    hal/korpa/sm100/sync.hpp
+    hal/korpa/sm100/tma.hpp
+    hal/korpa/sm100/tmem.hpp
+    hal/korpa/sm100/umma.hpp
+    DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}/hal/korpa/sm100")
 install(FILES
     kernels/sm100/collective.cuh
     kernels/sm100/megamoe_w4a8.cu
