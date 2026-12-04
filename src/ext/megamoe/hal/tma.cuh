@@ -15,6 +15,7 @@
 #include <type_traits>
 
 #include "hal/arch.cuh"
+#include "hal/korpa/sm100/host.cuh"
 #include "hal/korpa/sm100/tma.cuh"
 
 namespace mscclpp::megamoe::hal {
@@ -35,19 +36,6 @@ struct TmaTile4 {
   int32_t c0, c1, c2, c3;
 };
 
-inline decltype(&::cuTensorMapEncodeTiled) resolveTensorMapEncodeTiled() {
-  static const auto encode = []() -> decltype(&::cuTensorMapEncodeTiled) {
-    void* entry = nullptr;
-    cudaDriverEntryPointQueryResult status;
-    const auto error =
-        cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &entry, 12000, cudaEnableDefault, &status);
-    return error == cudaSuccess && status == cudaDriverEntryPointSuccess
-               ? reinterpret_cast<decltype(&::cuTensorMapEncodeTiled)>(entry)
-               : nullptr;
-  }();
-  return encode;
-}
-
 template <unsigned Rank>
 CUtensorMap encodeTensorMap(const void* input, CUtensorMapDataType format, const cuuint64_t (&extent)[Rank],
                             const cuuint64_t (&strideBytes)[Rank - 1], const cuuint32_t (&box)[Rank],
@@ -56,22 +44,17 @@ CUtensorMap encodeTensorMap(const void* input, CUtensorMapDataType format, const
   assert((reinterpret_cast<uintptr_t>(input) & 15) == 0);
   for (auto d : extent) assert(d > 0 && d <= (1ull << 32));
   for (auto d : strideBytes) assert(d % 16 == 0 && d < (1ull << 40));
-  constexpr cuuint32_t steps[] = {1, 1, 1, 1};
   CUtensorMap map{};
-  CUresult result = CUDA_ERROR_UNKNOWN;
-  if (auto encode = resolveTensorMapEncodeTiled()) {
-    result = encode(&map, format, Rank, const_cast<void*>(input), extent, strideBytes, box, steps,
-                    CU_TENSOR_MAP_INTERLEAVE_NONE, swizzle, CU_TENSOR_MAP_L2_PROMOTION_L2_128B,
-                    CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+  const cudaError_t err = korpa::sm100::tmap_encode_host<static_cast<int>(Rank)>(
+      &map, const_cast<void*>(input), format, extent, strideBytes, box, swizzle, CU_TENSOR_MAP_L2_PROMOTION_L2_128B);
+  if (err != cudaSuccess) {
+    throw std::runtime_error("MegaMoE TMA descriptor initialization failed (rank=" + std::to_string(Rank) +
+                             ", format=" + std::to_string(int(format)) + ", box=" + std::to_string(box[0]) + "x" +
+                             std::to_string(box[1]) + ", cudaError=" + std::string(cudaGetErrorName(err)) + ")");
   }
   // Disable hardware prefetch hint bit on short contiguous tensors (< 128 KB).
   constexpr cuuint64_t PrefixBytes = 128 * 1024;
   if (planeBytes < PrefixBytes && planeBytes * contiguousPlanes < PrefixBytes) map.opaque[1] &= ~(1ull << 21);
-  if (result != CUDA_SUCCESS) {
-    throw std::runtime_error("MegaMoE TMA descriptor initialization failed (rank=" + std::to_string(Rank) +
-                             ", format=" + std::to_string(int(format)) + ", box=" + std::to_string(box[0]) + "x" +
-                             std::to_string(box[1]) + ", CUresult=" + std::to_string(int(result)) + ")");
-  }
   return map;
 }
 
@@ -192,19 +175,13 @@ MSCCLPP_DEVICE_INLINE void issueTma(const CUtensorMap* desc, const uint64_t* bar
   const uint64_t cache = static_cast<uint64_t>(hint);
   if constexpr (std::is_same_v<Tile, TmaTile3>) {
     static_assert(!Multicast);
-    if constexpr (Group == 2) {
-      korpa::sm100::tma_load_3d_cta2(dst, desc, mbar, tile.c0, tile.c1, tile.c2, cache);
-    } else {
-      korpa::sm100::tma_load_3d_cta1(dst, desc, mbar, tile.c0, tile.c1, tile.c2, cache);
-    }
+    korpa::sm100::tma_load_3d<Group>(dst, desc, mbar, tile.c0, tile.c1, tile.c2, cache);
   } else {
     static_assert(std::is_same_v<Tile, TmaTile4> && (!Multicast || Group == 2));
     if constexpr (Multicast) {
-      korpa::sm100::tma_load_4d_cta2_mcast(dst, desc, mbar, mask, tile.c0, tile.c1, tile.c2, tile.c3, cache);
-    } else if constexpr (Group == 2) {
-      korpa::sm100::tma_load_4d_cta2(dst, desc, mbar, tile.c0, tile.c1, tile.c2, tile.c3, cache);
+      korpa::sm100::tma_load_4d<Group, true>(dst, desc, mbar, tile.c0, tile.c1, tile.c2, tile.c3, cache, mask);
     } else {
-      korpa::sm100::tma_load_4d_cta1(dst, desc, mbar, tile.c0, tile.c1, tile.c2, tile.c3, cache);
+      korpa::sm100::tma_load_4d<Group, false>(dst, desc, mbar, tile.c0, tile.c1, tile.c2, tile.c3, cache);
     }
   }
 }

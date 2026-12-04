@@ -106,10 +106,10 @@ MSCCLPP_DEVICE_INLINE void stageCommit(const uint64_t* bar, uint16_t mask) {
   const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(bar));
   if (electOneSync()) {
     if constexpr (ClusterSize == 2) {
-      korpa::sm100::umma_commit_cta2_mcast(addr, mask);
+      korpa::sm100::umma_commit<2, true>(addr, mask);
     } else {
       static_assert(ClusterSize == 1);
-      korpa::sm100::umma_commit_cta1(addr);
+      korpa::sm100::umma_commit<1>(addr);
     }
   }
 }

@@ -52,9 +52,12 @@ install(FILES
 install(FILES
     hal/korpa/LICENSE
     hal/korpa/README.md
+    hal/korpa/debug.cuh
     DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}/hal/korpa")
 install(FILES
     hal/korpa/sm100/alu.cuh
+    hal/korpa/sm100/host.cuh
+    hal/korpa/sm100/loops.cuh
     hal/korpa/sm100/sched.cuh
     hal/korpa/sm100/sync.cuh
     hal/korpa/sm100/tma.cuh

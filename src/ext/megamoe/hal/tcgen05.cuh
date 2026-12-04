@@ -84,34 +84,20 @@ struct TmemAllocator {
 
   MSCCLPP_DEVICE_INLINE void allocate(int columns, uint32_t* dst) {
     const uint32_t addr = static_cast<uint32_t>(__cvta_generic_to_shared(dst));
-    if constexpr (ClusterSize == 1) {
-      korpa::sm100::tmem_alloc_cta1(addr, static_cast<uint32_t>(columns));
-    } else {
-      korpa::sm100::tmem_alloc_cta2(addr, static_cast<uint32_t>(columns));
-    }
+    korpa::sm100::tmem_alloc<ClusterSize>(addr, static_cast<uint32_t>(columns));
   }
 
   MSCCLPP_DEVICE_INLINE void free(uint32_t tmem, int columns) {
-    if constexpr (ClusterSize == 1) {
-      korpa::sm100::tmem_dealloc_cta1(tmem, static_cast<uint32_t>(columns));
-    } else {
-      korpa::sm100::tmem_dealloc_cta2(tmem, static_cast<uint32_t>(columns));
-    }
+    korpa::sm100::tmem_dealloc<ClusterSize>(tmem, static_cast<uint32_t>(columns));
   }
 
-  MSCCLPP_DEVICE_INLINE void release_allocation_lock() {
-    if constexpr (ClusterSize == 1) {
-      korpa::sm100::tmem_relinquish_cta1();
-    } else {
-      korpa::sm100::tmem_relinquish_cta2();
-    }
-  }
+  MSCCLPP_DEVICE_INLINE void release_allocation_lock() { korpa::sm100::tmem_relinquish<ClusterSize>(); }
 };
 
 template <class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE void issueMmaF16(uint32_t destination, uint32_t weightAddress, uint64_t activationDescriptor,
                                        uint32_t instruction, uint32_t accumulate) {
-  korpa::sm100::umma_mma_bf16_ts_cta2(destination, weightAddress, activationDescriptor, instruction, accumulate);
+  korpa::sm100::umma_mma_bf16_ts<2>(destination, weightAddress, activationDescriptor, instruction, accumulate);
 }
 
 template <int ClusterSize, class Arch = ActiveArch>
@@ -119,28 +105,19 @@ MSCCLPP_DEVICE_INLINE void issueMmaBlockScaled(uint32_t destination, uint64_t de
                                                uint32_t instruction, uint32_t scaleA, uint32_t scaleB,
                                                uint32_t accumulate) {
   static_assert(ClusterSize == 1 || ClusterSize == 2);
-  if constexpr (ClusterSize == 1) {
-    korpa::sm100::umma_mma_mxfp4_mxfp8_cta1(destination, descriptorA, descriptorB, instruction, scaleA, scaleB,
-                                            accumulate);
-  } else {
-    korpa::sm100::umma_mma_mxfp4_mxfp8_cta2(destination, descriptorA, descriptorB, instruction, scaleA, scaleB,
-                                            accumulate);
-  }
+  korpa::sm100::umma_mma_mxfp4_mxfp8<ClusterSize>(destination, descriptorA, descriptorB, instruction, scaleA, scaleB,
+                                                  accumulate);
 }
 
 template <int ClusterSize, class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE void copyScaleAtomToTmem(uint32_t tmemAddress, uint64_t smemDescriptor) {
   static_assert(ClusterSize == 1 || ClusterSize == 2);
-  if constexpr (ClusterSize == 1) {
-    korpa::sm100::utccp_cp_32x128b_cta1(tmemAddress, smemDescriptor);
-  } else {
-    korpa::sm100::utccp_cp_32x128b_cta2(tmemAddress, smemDescriptor);
-  }
+  korpa::sm100::utccp_cp_32x128b<ClusterSize>(tmemAddress, smemDescriptor);
 }
 
 template <class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE void storeTmem32x32b8x(uint32_t tmemAddress, const uint32_t (&words)[8]) {
-  korpa::sm100::tmem_store_32x32b_x8(tmemAddress, words);
+  korpa::sm100::tmem_store_32x32b<8>(tmemAddress, words);
 }
 
 template <int ReadTokens, class Arch = ActiveArch>
@@ -149,7 +126,7 @@ MSCCLPP_DEVICE_INLINE void loadFc1Accumulators(uint32_t address, uint32_t (&valu
 #pragma unroll
   for (int token = 0; token < ReadTokens; token += 8) {
     uint32_t chunk[8];
-    korpa::sm100::tmem_load_32x32b_x8(address + uint32_t(token), chunk);
+    korpa::sm100::tmem_load_32x32b<8>(address + uint32_t(token), chunk);
 #pragma unroll
     for (int i = 0; i < 8; ++i) values[token + i] = chunk[i];
   }
@@ -159,14 +136,8 @@ MSCCLPP_DEVICE_INLINE void loadFc1Accumulators(uint32_t address, uint32_t (&valu
 // t/4 + 8 at columns 2(t%4) and 2(t%4) + 1.
 template <int Groups, class Arch = ActiveArch>
 MSCCLPP_DEVICE_INLINE void loadFc2Accumulators(uint32_t address, uint32_t (&data)[4 * Groups]) {
-  if constexpr (Groups == 4) {
-    korpa::sm100::tmem_load_16x256b_x4(address, data);
-  } else if constexpr (Groups == 2) {
-    korpa::sm100::tmem_load_16x256b_x2(address, data);
-  } else {
-    static_assert(Groups == 1);
-    korpa::sm100::tmem_load_16x256b_x1(address, data);
-  }
+  static_assert(Groups == 1 || Groups == 2 || Groups == 4);
+  korpa::sm100::tmem_load_16x256b<Groups>(address, data);
 }
 
 template <class Arch = ActiveArch>
