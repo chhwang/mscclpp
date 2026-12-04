@@ -302,7 +302,7 @@ struct W8WeightPipeline {
 
   __host__ __device__ static constexpr uint32_t signals(uint32_t warp, uint32_t thread, uint32_t cta) {
     const uint32_t dst = arrivalTarget(warp, thread);
-    return (thread % 8 == 0) & (dst < 2) & ((dst % 2 == cta) && (dst % 2 == cta % 2));
+    return uint32_t((thread % 8 == 0) && (dst < 2) && (dst % 2 == cta));
   }
 
   MSCCLPP_DEVICE_INLINE void initMasks(dim3 block) {

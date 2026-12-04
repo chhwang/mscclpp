@@ -113,6 +113,7 @@ def compiler_fixture(tmp_path, monkeypatch):
         source / "megamoe_launch.cu",
         source / "megamoe_jit.cu",
         source / "include/megamoe_kernel.hpp",
+        source / "hal/korpa/sm100/umma.cuh",
         cuda / "lib64/libcudart.so",
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -320,9 +321,12 @@ def test_changed_headers_or_config_get_new_cache_key(compiler_fixture):
     header = package / "include/mscclpp/version.hpp"
     header.write_text("changed header")
     second = jit.compile_kernel(_tuned(), cache_dir=cache)
-    third = jit.compile_kernel(_tuned(load_stages=6), cache_dir=cache)
-    assert len({first.key, second.key, third.key}) == 3
-    assert len(commands) == 12
+    korpa_header = jit._source_root() / "hal/korpa/sm100/umma.cuh"
+    korpa_header.write_text("changed korpa header")
+    third = jit.compile_kernel(_tuned(), cache_dir=cache)
+    fourth = jit.compile_kernel(_tuned(load_stages=6), cache_dir=cache)
+    assert len({first.key, second.key, third.key, fourth.key}) == 4
+    assert len(commands) == 16
 
 
 def test_legacy_cutlass_inputs_are_ignored(compiler_fixture, monkeypatch, tmp_path):

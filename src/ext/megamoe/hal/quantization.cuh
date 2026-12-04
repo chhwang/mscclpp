@@ -86,11 +86,6 @@ MSCCLPP_DEVICE_INLINE uint32_t decodeScaledPairWithExpandedScale(uint16_t weight
   return mulBf16x2<Arch>(cvtE4M3x2ToBf16x2<Arch>(weights), expandedScale);
 }
 
-template <class Arch = ActiveArch>
-MSCCLPP_DEVICE_INLINE uint32_t decodeScaledPair(uint16_t weights, uint16_t scales) {
-  return decodeScaledPairWithExpandedScale<Arch>(weights, expandE8M0ScalePairPacked<Arch>(scales));
-}
-
 }  // namespace mscclpp::megamoe::hal
 
 #endif  // MSCCLPP_EXT_MEGAMOE_HAL_QUANTIZATION_CUH_

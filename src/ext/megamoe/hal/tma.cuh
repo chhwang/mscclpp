@@ -9,8 +9,9 @@
 
 #include <cassert>
 #include <cstdint>
-#include <cstdio>
 #include <mscclpp/device.hpp>
+#include <stdexcept>
+#include <string>
 #include <type_traits>
 
 #include "hal/arch.cuh"
@@ -34,6 +35,19 @@ struct TmaTile4 {
   int32_t c0, c1, c2, c3;
 };
 
+inline decltype(&::cuTensorMapEncodeTiled) resolveTensorMapEncodeTiled() {
+  static const auto encode = []() -> decltype(&::cuTensorMapEncodeTiled) {
+    void* entry = nullptr;
+    cudaDriverEntryPointQueryResult status;
+    const auto error =
+        cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &entry, 12000, cudaEnableDefault, &status);
+    return error == cudaSuccess && status == cudaDriverEntryPointSuccess
+               ? reinterpret_cast<decltype(&::cuTensorMapEncodeTiled)>(entry)
+               : nullptr;
+  }();
+  return encode;
+}
+
 template <unsigned Rank>
 CUtensorMap encodeTensorMap(const void* input, CUtensorMapDataType format, const cuuint64_t (&extent)[Rank],
                             const cuuint64_t (&strideBytes)[Rank - 1], const cuuint32_t (&box)[Rank],
@@ -45,14 +59,7 @@ CUtensorMap encodeTensorMap(const void* input, CUtensorMapDataType format, const
   constexpr cuuint32_t steps[] = {1, 1, 1, 1};
   CUtensorMap map{};
   CUresult result = CUDA_ERROR_UNKNOWN;
-  void* entry = nullptr;
-  cudaDriverEntryPointQueryResult status;
-  const auto error =
-      cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &entry, 12000, cudaEnableDefault, &status);
-  auto encode = error == cudaSuccess && status == cudaDriverEntryPointSuccess
-                    ? reinterpret_cast<decltype(&::cuTensorMapEncodeTiled)>(entry)
-                    : nullptr;
-  if (encode) {
+  if (auto encode = resolveTensorMapEncodeTiled()) {
     result = encode(&map, format, Rank, const_cast<void*>(input), extent, strideBytes, box, steps,
                     CU_TENSOR_MAP_INTERLEAVE_NONE, swizzle, CU_TENSOR_MAP_L2_PROMOTION_L2_128B,
                     CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
@@ -61,9 +68,9 @@ CUtensorMap encodeTensorMap(const void* input, CUtensorMapDataType format, const
   constexpr cuuint64_t PrefixBytes = 128 * 1024;
   if (planeBytes < PrefixBytes && planeBytes * contiguousPlanes < PrefixBytes) map.opaque[1] &= ~(1ull << 21);
   if (result != CUDA_SUCCESS) {
-    std::fprintf(stderr, "MegaMoE tensor map: rank=%u format=%d box=%ux%u\n", Rank, int(format), box[0], box[1]);
-    std::fprintf(stderr, "Error: Failed to initialize the TMA descriptor %d\n", int(result));
-    assert(false);
+    throw std::runtime_error("MegaMoE TMA descriptor initialization failed (rank=" + std::to_string(Rank) +
+                             ", format=" + std::to_string(int(format)) + ", box=" + std::to_string(box[0]) + "x" +
+                             std::to_string(box[1]) + ", CUresult=" + std::to_string(int(result)) + ")");
   }
   return map;
 }
