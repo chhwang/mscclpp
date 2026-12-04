@@ -1,5 +1,5 @@
-#ifndef KORPA_DEBUG_CUH_
-#define KORPA_DEBUG_CUH_
+#ifndef KORPA_DEBUG_HPP_
+#define KORPA_DEBUG_HPP_
 
 // Zero-cost-in-release device precondition macros shared across Korpa targets.
 // Compile with -DKORPA_DEBUG=1 to enable immediate device-side trap checks.
@@ -39,4 +39,4 @@ __host__ __device__ __forceinline__ constexpr bool is_constant_evaluated() noexc
 
 #endif
 
-#endif  // KORPA_DEBUG_CUH_
+#endif  // KORPA_DEBUG_HPP_

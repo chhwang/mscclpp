@@ -1,14 +1,14 @@
-#ifndef KORPA_SM100_LOOPS_CUH_
-#define KORPA_SM100_LOOPS_CUH_
+#ifndef KORPA_SM100_LOOPS_HPP_
+#define KORPA_SM100_LOOPS_HPP_
 
 #include <cstdint>
 
-#include "alu.cuh"
-#include "sched.cuh"
-#include "sync.cuh"
-#include "tma.cuh"
-#include "tmem.cuh"
-#include "umma.cuh"
+#include "alu.hpp"
+#include "sched.hpp"
+#include "sync.hpp"
+#include "tma.hpp"
+#include "tmem.hpp"
+#include "umma.hpp"
 
 namespace korpa::sm100 {
 
@@ -340,4 +340,4 @@ __device__ __forceinline__ void loop_attn_drain_o_cta(uint32_t tmem_o_row, uint8
 
 }  // namespace korpa::sm100
 
-#endif  // KORPA_SM100_LOOPS_CUH_
+#endif  // KORPA_SM100_LOOPS_HPP_

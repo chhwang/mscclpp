@@ -15,8 +15,8 @@
 #include <type_traits>
 
 #include "hal/arch.cuh"
-#include "hal/korpa/sm100/host.cuh"
-#include "hal/korpa/sm100/tma.cuh"
+#include "hal/korpa/sm100/host.hpp"
+#include "hal/korpa/sm100/tma.hpp"
 
 namespace mscclpp::megamoe::hal {
 

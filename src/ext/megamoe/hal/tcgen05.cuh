@@ -8,9 +8,9 @@
 #include <mscclpp/device.hpp>
 
 #include "hal/arch.cuh"
-#include "hal/korpa/sm100/sync.cuh"
-#include "hal/korpa/sm100/tmem.cuh"
-#include "hal/korpa/sm100/umma.cuh"
+#include "hal/korpa/sm100/sync.hpp"
+#include "hal/korpa/sm100/tmem.hpp"
+#include "hal/korpa/sm100/umma.hpp"
 
 namespace mscclpp::megamoe::hal {
 

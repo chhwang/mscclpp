@@ -12,7 +12,7 @@
 #include <type_traits>
 
 #include "hal/arch.cuh"
-#include "hal/korpa/sm100/alu.cuh"
+#include "hal/korpa/sm100/alu.hpp"
 
 namespace mscclpp::megamoe::hal {
 

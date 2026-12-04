@@ -52,17 +52,18 @@ install(FILES
 install(FILES
     hal/korpa/LICENSE
     hal/korpa/README.md
-    hal/korpa/debug.cuh
+    hal/korpa/debug.hpp
+    hal/korpa/version.hpp
     DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}/hal/korpa")
 install(FILES
-    hal/korpa/sm100/alu.cuh
-    hal/korpa/sm100/host.cuh
-    hal/korpa/sm100/loops.cuh
-    hal/korpa/sm100/sched.cuh
-    hal/korpa/sm100/sync.cuh
-    hal/korpa/sm100/tma.cuh
-    hal/korpa/sm100/tmem.cuh
-    hal/korpa/sm100/umma.cuh
+    hal/korpa/sm100/alu.hpp
+    hal/korpa/sm100/host.hpp
+    hal/korpa/sm100/loops.hpp
+    hal/korpa/sm100/sched.hpp
+    hal/korpa/sm100/sync.hpp
+    hal/korpa/sm100/tma.hpp
+    hal/korpa/sm100/tmem.hpp
+    hal/korpa/sm100/umma.hpp
     DESTINATION "${MEGAMOE_JIT_INSTALL_DIR}/hal/korpa/sm100")
 install(FILES
     kernels/sm100/collective.cuh

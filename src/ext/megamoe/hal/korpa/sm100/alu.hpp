@@ -1,11 +1,11 @@
-#ifndef KORPA_SM100_ALU_CUH_
-#define KORPA_SM100_ALU_CUH_
+#ifndef KORPA_SM100_ALU_HPP_
+#define KORPA_SM100_ALU_HPP_
 
 #include <vector_types.h>
 
 #include <cstdint>
 
-#include "../debug.cuh"
+#include "../debug.hpp"
 
 #if defined(__CUDA_ARCH__) && (!defined(__CUDA_ARCH_FAMILY_SPECIFIC__) || __CUDA_ARCH_FAMILY_SPECIFIC__ != 1000)
 #error "korpa/sm100 requires an sm_100f or sm_100a compilation target"
@@ -192,4 +192,4 @@ __device__ __forceinline__ float math_rcp_f32_approx(float x) {
 
 }  // namespace korpa::sm100
 
-#endif  // KORPA_SM100_ALU_CUH_
+#endif  // KORPA_SM100_ALU_HPP_

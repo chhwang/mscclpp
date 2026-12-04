@@ -9,7 +9,7 @@
 #include <mscclpp/gpu_data_types.hpp>
 
 #include "hal/arch.cuh"
-#include "hal/korpa/sm100/alu.cuh"
+#include "hal/korpa/sm100/alu.hpp"
 
 namespace mscclpp::megamoe::hal {
 

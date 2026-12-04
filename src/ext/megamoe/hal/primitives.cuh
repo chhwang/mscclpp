@@ -12,8 +12,8 @@
 #include <type_traits>
 
 #include "hal/arch.cuh"
-#include "hal/korpa/sm100/sched.cuh"
-#include "hal/korpa/sm100/sync.cuh"
+#include "hal/korpa/sm100/sched.hpp"
+#include "hal/korpa/sm100/sync.hpp"
 
 namespace mscclpp::megamoe::hal {
 

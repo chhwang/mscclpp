@@ -1,5 +1,5 @@
-#ifndef KORPA_SM100_HOST_CUH_
-#define KORPA_SM100_HOST_CUH_
+#ifndef KORPA_SM100_HOST_HPP_
+#define KORPA_SM100_HOST_HPP_
 
 #include <cuda.h>
 #include <cuda_runtime.h>
@@ -81,4 +81,4 @@ inline cudaError_t launch_cluster_cta2_host(const void* kernel, dim3 grid, dim3 
 
 }  // namespace korpa::sm100
 
-#endif  // KORPA_SM100_HOST_CUH_
+#endif  // KORPA_SM100_HOST_HPP_

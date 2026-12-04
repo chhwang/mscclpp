@@ -1,9 +1,9 @@
-#ifndef KORPA_SM100_SYNC_CUH_
-#define KORPA_SM100_SYNC_CUH_
+#ifndef KORPA_SM100_SYNC_HPP_
+#define KORPA_SM100_SYNC_HPP_
 
 #include <cstdint>
 
-#include "../debug.cuh"
+#include "../debug.hpp"
 
 #if defined(__CUDA_ARCH__) && (!defined(__CUDA_ARCH_FAMILY_SPECIFIC__) || __CUDA_ARCH_FAMILY_SPECIFIC__ != 1000)
 #error "korpa/sm100 requires an sm_100f or sm_100a compilation target"
@@ -260,4 +260,4 @@ __device__ __forceinline__ void cluster_wait_acquire() {
 
 }  // namespace korpa::sm100
 
-#endif  // KORPA_SM100_SYNC_CUH_
+#endif  // KORPA_SM100_SYNC_HPP_
