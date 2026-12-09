@@ -26,18 +26,24 @@ MSCCLPP_DEVICE_INLINE Pipeline makeAccumulatorPipeline(typename Pipeline::Shared
 }
 
 template <int ClusterSize, int TileK, int NumRowAtoms = 1>
-MSCCLPP_DEVICE_INLINE void copyW4Scale(uint32_t source, uint32_t target, int stage) {
+MSCCLPP_DEVICE_INLINE void copyW4ScaleBlock(uint32_t source, uint32_t target, int stage, int kBlock) {
   static_assert(ClusterSize == 1 || ClusterSize == 2);
   static_assert(NumRowAtoms == 1 || NumRowAtoms == 2);
   constexpr int KBlocks = TileK / 128;
 #pragma unroll
-  for (int kBlock = 0; kBlock < KBlocks; ++kBlock) {
+  for (int rowAtom = 0; rowAtom < NumRowAtoms; ++rowAtom) {
+    const uint64_t desc = w4UtccpSource<TileK, NumRowAtoms>(source, stage, rowAtom * KBlocks + kBlock);
+    const uint32_t tmem = target + uint32_t((kBlock * NumRowAtoms + rowAtom) * 4);
+    hal::copyScaleAtomToTmem<ClusterSize>(tmem, desc);
+  }
+}
+
+template <int ClusterSize, int TileK, int NumRowAtoms = 1>
+MSCCLPP_DEVICE_INLINE void copyW4Scale(uint32_t source, uint32_t target, int stage) {
+  constexpr int KBlocks = TileK / 128;
 #pragma unroll
-    for (int rowAtom = 0; rowAtom < NumRowAtoms; ++rowAtom) {
-      const uint64_t desc = w4UtccpSource<TileK, NumRowAtoms>(source, stage, rowAtom * KBlocks + kBlock);
-      const uint32_t tmem = target + uint32_t((kBlock * NumRowAtoms + rowAtom) * 4);
-      hal::copyScaleAtomToTmem<ClusterSize>(tmem, desc);
-    }
+  for (int kBlock = 0; kBlock < KBlocks; ++kBlock) {
+    copyW4ScaleBlock<ClusterSize, TileK, NumRowAtoms>(source, target, stage, kBlock);
   }
 }
 
@@ -107,11 +113,12 @@ template <class KernelParams, class LoadPipeline, class LoadState, class Accumul
           class MmaInputs>
 MSCCLPP_DEVICE_INLINE LoadState mmaW4A8Tiles(LoadPipeline& loadPipe, LoadState loadState, AccumulatePipeline& accPipe,
                                              AccumulateState accState, uint32_t destination, const MmaInputs& inputs,
-                                             int kTiles, int validRows, int tileBlock) {
+                                             int kTiles, int validRows, int tileBlock, uint32_t& scaleBankOffset) {
   using Mainloop = typename KernelParams::Collective::Mainloop;
   constexpr int ClusterSize = KernelParams::Tiles::ClusterSize;
   constexpr int TileK = KernelParams::Tiles::K;
   constexpr int NumSfbRowAtoms = Mainloop::NumSfbRowAtoms;
+  constexpr int KBlocks = TileK / 128;
   const uint32_t tileScaleB = Mainloop::sliceScaleFactorB(inputs.scaleB, tileBlock);
   traceKernel(KernelTracePhase::AccumulatorFree, true, accState.index());
   accPipe.producerAcquire(accState);
@@ -134,18 +141,29 @@ MSCCLPP_DEVICE_INLINE LoadState mmaW4A8Tiles(LoadPipeline& loadPipe, LoadState l
     const int stage = loadState.index();
     start = traceKernelClock();
     if (issuer) {
-      copyW4Scale<ClusterSize, TileK, 1>(inputs.sharedScaleA, inputs.scaleA, stage);
-      if constexpr (KernelParams::Activation == ActivationDtype::Mxfp8) {
-        copyW4Scale<ClusterSize, TileK, NumSfbRowAtoms>(inputs.sharedScaleB, inputs.scaleB, stage);
-      }
+      const uint32_t curScaleA = inputs.scaleA + scaleBankOffset;
+      const uint32_t curScaleB = inputs.scaleB + scaleBankOffset;
+      const uint32_t curTileScaleB =
+          KernelParams::Activation == ActivationDtype::Mxfp8 ? (tileScaleB + scaleBankOffset) : tileScaleB;
 #pragma unroll
-      for (int k = 0; k < TileK / 32; ++k) {
-        const uint32_t scaleA = w4MmaScale<1>(inputs.scaleA, k);
-        const uint32_t scaleB = w4MmaScale<NumSfbRowAtoms>(tileScaleB, k);
-        const uint32_t instruction = w4Instruction<ClusterSize>(validRows, scaleA, scaleB);
-        hal::issueMmaBlockScaled<ClusterSize>(destination, w4MmaData<TileK, 128>(inputs.dataA, stage, k),
-                                              w4MmaData<TileK, Mainloop::CtaTileN>(inputs.dataB, stage, k), instruction,
-                                              scaleA, scaleB, k == 0 ? accumulate : 1u);
+      for (int kBlock = 0; kBlock < KBlocks; ++kBlock) {
+        copyW4ScaleBlock<ClusterSize, TileK, 1>(inputs.sharedScaleA, curScaleA, stage, kBlock);
+        if constexpr (KernelParams::Activation == ActivationDtype::Mxfp8) {
+          copyW4ScaleBlock<ClusterSize, TileK, NumSfbRowAtoms>(inputs.sharedScaleB, curScaleB, stage, kBlock);
+        }
+#pragma unroll
+        for (int subK = 0; subK < 4; ++subK) {
+          const int k = kBlock * 4 + subK;
+          const uint32_t scaleA = w4MmaScale<1>(curScaleA, k);
+          const uint32_t scaleB = w4MmaScale<NumSfbRowAtoms>(curTileScaleB, k);
+          const uint32_t instruction = w4Instruction<ClusterSize>(validRows, scaleA, scaleB);
+          hal::issueMmaBlockScaled<ClusterSize>(destination, w4MmaData<TileK, 128>(inputs.dataA, stage, k),
+                                                w4MmaData<TileK, Mainloop::CtaTileN>(inputs.dataB, stage, k),
+                                                instruction, scaleA, scaleB, k == 0 ? accumulate : 1u);
+        }
+      }
+      if constexpr (Mainloop::ScaleStages > 1) {
+        scaleBankOffset ^= uint32_t(Mainloop::ScaleColsPerStage);
       }
     }
     accumulate = 1;
@@ -211,6 +229,7 @@ MSCCLPP_DEVICE_INLINE void runMmaRole(const KernelParams& params, Storage& share
     typename Load::PipelineState loadState;
     auto accumulateState = hal::producerStartState<Accumulate>();
     auto mmaInputs = Mainloop::mmaInit(accumulators, sharedStorage.tensors);
+    uint32_t scaleBankOffset = 0u;
     if constexpr (KernelParams::Activation == ActivationDtype::Fp8Static) {
       if (hal::electOneSync()) {
         copyW4Scale<KernelParams::Tiles::ClusterSize, KernelParams::Tiles::K, Mainloop::NumSfbRowAtoms>(
@@ -229,8 +248,9 @@ MSCCLPP_DEVICE_INLINE void runMmaRole(const KernelParams& params, Storage& share
             hal::accumulatorStage<Mainloop::EffectiveTileN>(accumulators, accumulateState.index());
         auto phase = task.isFc1 ? KernelTracePhase::MmaFc1 : KernelTracePhase::MmaFc2;
         traceKernel(phase, true, i);
-        loadState = mmaW4A8Tiles<KernelParams>(loadPipeline, loadState, accumulatePipeline, accumulateState,
-                                               accumulator, mmaInputs, kTiles, task.tokenTile.numTokens, task.tileIdx);
+        loadState =
+            mmaW4A8Tiles<KernelParams>(loadPipeline, loadState, accumulatePipeline, accumulateState, accumulator,
+                                       mmaInputs, kTiles, task.tokenTile.numTokens, task.tileIdx, scaleBankOffset);
         if (hasNext) nextTask = scheduler.taskAt(params, i + numClusters);
         traceKernel(phase, false, i);
         accumulatePipeline.producerCommit(accumulateState);

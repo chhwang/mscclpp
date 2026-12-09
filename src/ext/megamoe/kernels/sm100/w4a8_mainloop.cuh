@@ -80,9 +80,14 @@ struct W4A8Mainloop {
   static constexpr int CtaTileN = EffectiveTileN / ClusterSize;
   static constexpr int NumSfbRowAtoms = (TileN + 127) / 128;
   static constexpr int AccumStages = numAccumStages(TileN, TileK);
+  static constexpr int ScaleAColsPerStage = TileK / 32;
+  static constexpr int ScaleBColsPerStage = (TileK / 32) * NumSfbRowAtoms;
+  static constexpr int ScaleColsPerStage = ScaleAColsPerStage + ScaleBColsPerStage;
+  static constexpr int ScaleStages =
+      (TileK == 128 && AccumStages * EffectiveTileN + 2 * ScaleColsPerStage <= hal::ActiveArch::TmemColumns) ? 2 : 1;
   static_assert(EffectiveTileN <= TileN && EffectiveTileN % 16 == 0);
   static_assert(EffectiveTileN % ClusterSize == 0);
-  static_assert(AccumStages * EffectiveTileN + (TileK / 32) * (1 + NumSfbRowAtoms) <= hal::ActiveArch::TmemColumns);
+  static_assert(AccumStages * EffectiveTileN + ScaleStages * ScaleColsPerStage <= hal::ActiveArch::TmemColumns);
   // FP4 expands to one byte per element in SMEM.
   static constexpr int WeightStageBytes = 128 * TileK;
   static constexpr int ActivationStageBytes = CtaTileN * TileK;

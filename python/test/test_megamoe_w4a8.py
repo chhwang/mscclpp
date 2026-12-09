@@ -114,7 +114,7 @@ def test_packaged_profiles_contain_gb300_and_gb200_ep32_token_buckets():
         (512, 192, 6, 8, 176, 4096, 1, False, False),
         (640, 192, 6, 4, 224, 4096, 1, True, False),
         (1024, 192, 6, 8, 176, 4096, 1, False, False),
-        (1280, 256, 5, 4, 224, 2048, 2, True, True),
+        (1280, 256, 6, 4, 224, 2048, 2, True, True),
     ],
 )
 @pytest.mark.parametrize("device_name", ["GB200", "NVIDIA GB200"])
