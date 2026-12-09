@@ -198,6 +198,39 @@
       {
         "match": {
           "world_size": 32,
+          "max_tokens": 256,
+          "hidden": 4096,
+          "intermediate": 6656,
+          "local_experts": 4,
+          "top_k": 8,
+          "gate_up_clamp": "negative"
+        },
+        "config": {
+          "tile_n": 192,
+          "tile_k": 128,
+          "load_stages": 6,
+          "num_warps": 16,
+          "transfer_registers": 128,
+          "load_warps": 2,
+          "epilogue_tokens": 32,
+          "epilogue_warps": 4,
+          "epilogue_registers": 224,
+          "dispatch_chunk": 4096,
+          "dispatch_warps": 4,
+          "dispatch_stages": 1,
+          "fixed_token_count": false,
+          "expert_major_tasks": false,
+          "cache_weights": false,
+          "cluster_size": 2,
+          "adaptive_cache_weights": false,
+          "balanced_token_tiles": true,
+          "offload_output_store": true,
+          "spread_cluster_scheduling": true
+        }
+      },
+      {
+        "match": {
+          "world_size": 32,
           "max_tokens": 320,
           "hidden": 4096,
           "intermediate": 6656,
@@ -231,6 +264,39 @@
       {
         "match": {
           "world_size": 32,
+          "max_tokens": 512,
+          "hidden": 4096,
+          "intermediate": 6656,
+          "local_experts": 4,
+          "top_k": 8,
+          "gate_up_clamp": "negative"
+        },
+        "config": {
+          "tile_n": 192,
+          "tile_k": 128,
+          "load_stages": 6,
+          "num_warps": 16,
+          "transfer_registers": 128,
+          "load_warps": 2,
+          "epilogue_tokens": 32,
+          "epilogue_warps": 8,
+          "epilogue_registers": 176,
+          "dispatch_chunk": 4096,
+          "dispatch_warps": 4,
+          "dispatch_stages": 1,
+          "fixed_token_count": false,
+          "expert_major_tasks": false,
+          "cache_weights": false,
+          "cluster_size": 2,
+          "adaptive_cache_weights": false,
+          "balanced_token_tiles": true,
+          "offload_output_store": false,
+          "spread_cluster_scheduling": true
+        }
+      },
+      {
+        "match": {
+          "world_size": 32,
           "max_tokens": 640,
           "hidden": 4096,
           "intermediate": 6656,
@@ -258,6 +324,39 @@
           "adaptive_cache_weights": false,
           "balanced_token_tiles": true,
           "offload_output_store": true,
+          "spread_cluster_scheduling": true
+        }
+      },
+      {
+        "match": {
+          "world_size": 32,
+          "max_tokens": 1024,
+          "hidden": 4096,
+          "intermediate": 6656,
+          "local_experts": 4,
+          "top_k": 8,
+          "gate_up_clamp": "negative"
+        },
+        "config": {
+          "tile_n": 192,
+          "tile_k": 128,
+          "load_stages": 6,
+          "num_warps": 16,
+          "transfer_registers": 128,
+          "load_warps": 2,
+          "epilogue_tokens": 32,
+          "epilogue_warps": 8,
+          "epilogue_registers": 176,
+          "dispatch_chunk": 4096,
+          "dispatch_warps": 4,
+          "dispatch_stages": 1,
+          "fixed_token_count": false,
+          "expert_major_tasks": false,
+          "cache_weights": false,
+          "cluster_size": 2,
+          "adaptive_cache_weights": false,
+          "balanced_token_tiles": true,
+          "offload_output_store": false,
           "spread_cluster_scheduling": true
         }
       },

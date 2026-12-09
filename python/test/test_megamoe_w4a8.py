@@ -89,9 +89,9 @@ def test_packaged_profiles_contain_gb300_and_gb200_ep32_token_buckets():
         }
         assert entry["config"]["tile_n"] == 128
     gb200_entries = profile["GB200"]["entries"]
-    assert len(gb200_entries) == 3
-    assert {entry["match"]["max_tokens"] for entry in gb200_entries} == {320, 640, 1280}
-    expected_tile_n = {320: 192, 640: 192, 1280: 256}
+    assert len(gb200_entries) == 6
+    assert {entry["match"]["max_tokens"] for entry in gb200_entries} == {256, 320, 512, 640, 1024, 1280}
+    expected_tile_n = {256: 192, 320: 192, 512: 192, 640: 192, 1024: 192, 1280: 256}
     for entry in gb200_entries:
         assert entry["match"] == {
             "world_size": 32,
@@ -106,16 +106,29 @@ def test_packaged_profiles_contain_gb300_and_gb200_ep32_token_buckets():
 
 
 @pytest.mark.parametrize(
-    "max_tokens,tile_n,load_stages,dispatch_chunk,dispatch_stages,bulk_reduce_combine",
+    "max_tokens,tile_n,load_stages,epilogue_warps,epilogue_registers,dispatch_chunk,dispatch_stages,"
+    "offload_output_store,bulk_reduce_combine",
     [
-        (320, 192, 6, 4096, 1, False),
-        (640, 192, 6, 4096, 1, False),
-        (1280, 256, 5, 2048, 2, True),
+        (256, 192, 6, 4, 224, 4096, 1, True, False),
+        (320, 192, 6, 4, 224, 4096, 1, True, False),
+        (512, 192, 6, 8, 176, 4096, 1, False, False),
+        (640, 192, 6, 4, 224, 4096, 1, True, False),
+        (1024, 192, 6, 8, 176, 4096, 1, False, False),
+        (1280, 256, 5, 4, 224, 2048, 2, True, True),
     ],
 )
 @pytest.mark.parametrize("device_name", ["GB200", "NVIDIA GB200"])
 def test_packaged_gb200_ep32_policy(
-    max_tokens, tile_n, load_stages, dispatch_chunk, dispatch_stages, bulk_reduce_combine, device_name
+    max_tokens,
+    tile_n,
+    load_stages,
+    epilogue_warps,
+    epilogue_registers,
+    dispatch_chunk,
+    dispatch_stages,
+    offload_output_store,
+    bulk_reduce_combine,
+    device_name,
 ):
     config = _config(tokens=max_tokens, num_experts=4 * 32)
     assert resolve_w4a8_kernel_config(config, device_name=device_name) == W4A8KernelConfig(
@@ -126,8 +139,8 @@ def test_packaged_gb200_ep32_policy(
         transfer_registers=128,
         load_warps=2,
         epilogue_tokens=32,
-        epilogue_warps=4,
-        epilogue_registers=224,
+        epilogue_warps=epilogue_warps,
+        epilogue_registers=epilogue_registers,
         dispatch_chunk=dispatch_chunk,
         dispatch_warps=4,
         dispatch_stages=dispatch_stages,
@@ -137,7 +150,7 @@ def test_packaged_gb200_ep32_policy(
         cluster_size=2,
         adaptive_cache_weights=False,
         balanced_token_tiles=True,
-        offload_output_store=True,
+        offload_output_store=offload_output_store,
         spread_cluster_scheduling=True,
         bulk_reduce_combine=bulk_reduce_combine,
     )
