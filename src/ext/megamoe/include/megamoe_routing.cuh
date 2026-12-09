@@ -406,7 +406,9 @@ __device__ int buildTokenTileMetadata(const KernelParams& params, const RoutingS
       }
     }
 
-    const bool weightEvictNormal = numExpertTokens > MaxTokensPerTile;
+    constexpr int HotExpertMinTiles = 16;
+    constexpr int ColdExpertMaxTiles = 2;
+    const int weightCacheTier = numExpertTiles >= HotExpertMinTiles ? 2 : (numExpertTiles > ColdExpertMaxTiles ? 1 : 0);
     for (int tileInExpert = blockIdx.x; tileInExpert < numExpertTiles; tileInExpert += gridDim.x) {
       int tileGroupSizeLog2 = 0;
       int tileIdxInGroup = 0;
@@ -418,7 +420,7 @@ __device__ int buildTokenTileMetadata(const KernelParams& params, const RoutingS
       }
       const int numTokensInTile = PartitionPolicy::numTokensInTile(numExpertTokens, tileInExpert, maxTokensPerTile);
       workspace.tokenTiles[firstTileIdx + tileInExpert] =
-          TokenTile::make(expertIdx, numTokensInTile, tileIdxInGroup, tileGroupSizeLog2, weightEvictNormal);
+          TokenTile::make(expertIdx, numTokensInTile, tileIdxInGroup, tileGroupSizeLog2, weightCacheTier);
     }
     numPrecedingTiles += numWarpTiles;
   }

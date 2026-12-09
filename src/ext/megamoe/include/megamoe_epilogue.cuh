@@ -173,8 +173,16 @@ struct Fc1Activation<ActivationDtype::Mxfp8> {
       if (threadIdx.x % ThreadsPerScale == 0) {
         params.workspace.hiddenScales[params.fc2.layout_SFB(storageRow, column, 0)] = scale;
       }
-      *reinterpret_cast<decltype(quantized)*>(params.workspace.hiddenActivations + size_t(storageRow) * intermediate +
-                                              column) = quantized;
+      auto* dst = params.workspace.hiddenActivations + size_t(storageRow) * intermediate + column;
+      if constexpr (sizeof(quantized) == 16) {
+        __stcs(reinterpret_cast<uint4*>(dst), *reinterpret_cast<const uint4*>(&quantized));
+      } else if constexpr (sizeof(quantized) == 8) {
+        __stcs(reinterpret_cast<uint2*>(dst), *reinterpret_cast<const uint2*>(&quantized));
+      } else if constexpr (sizeof(quantized) == 4) {
+        __stcs(reinterpret_cast<uint32_t*>(dst), *reinterpret_cast<const uint32_t*>(&quantized));
+      } else {
+        *reinterpret_cast<decltype(quantized)*>(dst) = quantized;
+      }
     }
   }
 };

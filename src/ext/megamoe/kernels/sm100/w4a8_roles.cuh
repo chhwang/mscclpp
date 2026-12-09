@@ -52,13 +52,23 @@ MSCCLPP_DEVICE_INLINE void runW4A8LoadRole(const KernelParams& params, Storage& 
   auto& shared = sharedStorage.tensors;
   const auto scheduler = makeTaskScheduler<KernelParams>(nTokenTiles, nLocalExperts, hidden, intermediate);
   const int numClusters = gridDim.x / KernelParams::Tiles::ClusterSize;
+  using CacheHint = typename KernelParams::Collective::Mainloop::CacheHint;
+  const int nFc1Tiles = numFc1Tiles<KernelParams>(intermediate);
+  const int nFc2Tiles = numFc2Tiles<KernelParams>(hidden);
+  const int fc2RankSwizzle = ((nFc2Tiles & (nFc2Tiles - 1)) == 0) ? (params.config.rank & (nFc2Tiles - 1)) : 0;
   if (clusterIdx < nTasks) {
     Task nextTask = scheduler.taskAt(params, clusterIdx);
     for (int i = clusterIdx; i < nTasks; i += numClusters) {
       Task task = nextTask;
       const bool hasNext = (i + numClusters) < nTasks;
-      const bool weightEvictNormal =
-          (Types::LoadWarps == 1 || warpIdx == Schedule::LoadWarp) && task.tokenTile.weightEvictNormal();
+      const int weightTier =
+          (Types::LoadWarps == 1 || warpIdx == Schedule::LoadWarp) ? task.tokenTile.weightCacheTier() : 0;
+      const CacheHint weightHint =
+          weightTier >= 2 ? CacheHint::EvictLast : (weightTier == 1 ? CacheHint::EvictNormal : CacheHint::EvictFirst);
+      const bool isLastMTile =
+          task.isFc1 ? (task.mTileIdx == nFc1Tiles - 1) : ((task.mTileIdx ^ fc2RankSwizzle) == nFc2Tiles - 1);
+      const CacheHint actHint =
+          isLastMTile ? CacheHint::EvictFirst : (task.isFc1 ? CacheHint::EvictLast : CacheHint::EvictNormal);
       if (!task.isFc1 && (Types::LoadWarps == 1 || warpIdx == Schedule::ActivationLoadWarp)) {
         traceKernel(KernelTracePhase::TokenReady, true, int(task.isFc1));
         if (laneIdx == 0)
@@ -77,12 +87,12 @@ MSCCLPP_DEVICE_INLINE void runW4A8LoadRole(const KernelParams& params, Storage& 
           if constexpr (Types::LoadWarps == 2) {
             if (warpIdx == Schedule::LoadWarp)
               return loop.template load<1, ActDtype>(loadPipeline, state, shared, coord, first, count,
-                                                     task.tokenTile.numTokens, weightEvictNormal);
+                                                     task.tokenTile.numTokens, weightHint, actHint);
             return loop.template load<2, ActDtype>(loadPipeline, state, shared, coord, first, count,
-                                                   task.tokenTile.numTokens, weightEvictNormal);
+                                                   task.tokenTile.numTokens, weightHint, actHint);
           } else {
             return loop.template load<0, ActDtype>(loadPipeline, state, shared, coord, first, count,
-                                                   task.tokenTile.numTokens, weightEvictNormal);
+                                                   task.tokenTile.numTokens, weightHint, actHint);
           }
         };
         state = task.isFc1 ? run(fc1) : run(fc2);

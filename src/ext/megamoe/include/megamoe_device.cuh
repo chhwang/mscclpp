@@ -83,21 +83,28 @@ struct alignas(8) TokenTile {
   int16_t expertIdx;
   int16_t numTokens;
   int16_t tileIdxInGroup;
-  // Packs log2(tile-group size) in the low bits and the weight L2 eviction flag in bit 8.
+  // Packs log2(tile-group size) in the low bits and the 2-bit weight L2 reuse tier in bits 8..9:
+  //   0 = EvictFirst (cold), 1 = EvictNormal (medium), 2 = EvictLast (hot).
   int16_t packedFlags;
 
   static constexpr int TileGroupSizeLog2Mask = 0x7f;
-  static constexpr int16_t WeightEvictNormalFlag = int16_t(1 << 8);
+  static constexpr int WeightCacheTierShift = 8;
+  static constexpr int WeightCacheTierMask = 0x3;
 
   __host__ __device__ static constexpr TokenTile make(int expertIdx, int numTokens, int tileIdxInGroup = 0,
-                                                      int tileGroupSizeLog2 = 0, bool weightEvictNormal = false) {
+                                                      int tileGroupSizeLog2 = 0, int weightCacheTier = 0) {
     return TokenTile{int16_t(expertIdx), int16_t(numTokens), int16_t(tileIdxInGroup),
-                     int16_t(tileGroupSizeLog2 | (weightEvictNormal ? WeightEvictNormalFlag : 0))};
+                     int16_t((tileGroupSizeLog2 & TileGroupSizeLog2Mask) |
+                             ((weightCacheTier & WeightCacheTierMask) << WeightCacheTierShift))};
   }
 
   __host__ __device__ constexpr int tileGroupSizeLog2() const { return int(packedFlags) & TileGroupSizeLog2Mask; }
 
-  __host__ __device__ constexpr bool weightEvictNormal() const { return (packedFlags & WeightEvictNormalFlag) != 0; }
+  __host__ __device__ constexpr int weightCacheTier() const {
+    return (int(packedFlags) >> WeightCacheTierShift) & WeightCacheTierMask;
+  }
+
+  __host__ __device__ constexpr bool weightEvictNormal() const { return weightCacheTier() != 0; }
 };
 
 static_assert(sizeof(TokenTile) == sizeof(uint2));

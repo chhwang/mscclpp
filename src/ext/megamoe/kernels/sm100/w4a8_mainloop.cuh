@@ -208,10 +208,12 @@ struct W4A8Mainloop {
     auto [m, n, k, experts] = shape;
     Params params{};
     params.tmaLoadA = hal::makeDataMap<4, true, 128>(args.ptr_A, m, k, experts, CU_TENSOR_MAP_L2_PROMOTION_L2_256B);
-    params.tmaLoadB = hal::makeDataMap<8, false, CtaTileN>(args.ptr_B, n, k, experts);
+    params.tmaLoadB =
+        hal::makeDataMap<8, false, CtaTileN>(args.ptr_B, n, k, experts, CU_TENSOR_MAP_L2_PROMOTION_L2_256B);
     params.tmaLoadSFA = hal::makeW4ScaleMap<TileK, ClusterSize, true, 1>(args.ptr_SFA, m, k, experts,
                                                                          CU_TENSOR_MAP_L2_PROMOTION_L2_256B);
-    params.tmaLoadSFB = hal::makeW4ScaleMap<TileK, ClusterSize, false, NumSfbRowAtoms>(args.ptr_SFB, n, k, experts);
+    params.tmaLoadSFB = hal::makeW4ScaleMap<TileK, ClusterSize, false, NumSfbRowAtoms>(
+        args.ptr_SFB, n, k, experts, CU_TENSOR_MAP_L2_PROMOTION_L2_256B);
     params.subtileTmaB = SubtileTmaB::make(shape, args);
     params.layout_SFA = args.layout_SFA;
     params.layout_SFB = args.layout_SFB;
@@ -247,14 +249,13 @@ struct W4A8Mainloop {
   template <int Operands = 0, ActivationDtype ActDtype = ActivationDtype::Mxfp8>
   MSCCLPP_DEVICE_INLINE MainloopPipelineState load(MainloopPipeline pipe, MainloopPipelineState state,
                                                    TensorStorage& shared, TaskCoord coord, int kFirst, int kTiles,
-                                                   int validRows, bool weightEvictNormal) const {
+                                                   int validRows, CacheHint weightHint, CacheHint actHint) const {
     const int m = coord.m / ClusterSize;
     const int n = coord.n;
     const int expert = coord.expert;
     const int ctaIdx = int(ctaRank_);
     const int weightRow = (m * ClusterSize + ctaIdx) * 128;
     const int activationRow = hal::activationTmaRow<TileN, ClusterSize>(n, ctaIdx, validRows);
-    const auto weightHint = weightEvictNormal ? CacheHint::EvictNormal : CacheHint::EvictFirst;
     const CUtensorMap* bDesc = &params_.tmaLoadB;
     uint32_t actTxBytes = ActivationTransactionBytes;
     params_.subtileTmaB.select(validRows, bDesc, actTxBytes);
@@ -289,13 +290,13 @@ struct W4A8Mainloop {
           for (int box = 0; box < TileK / 128; ++box) {
             hal::issueTma<ClusterSize>(bDesc, barrier, shared.smem_B,
                                        hal::dataTmaTile<TileK, CtaTileN>(stage, box, activationRow, kFirst, expert),
-                                       CacheHint::EvictLast);
+                                       actHint);
           }
           if constexpr (ActDtype == ActivationDtype::Mxfp8) {
             hal::issueTma<ClusterSize, ClusterSize == 2>(
                 &params_.tmaLoadSFB, barrier, shared.smem_SFB,
-                hal::w4ScaleTmaTile<TileK, ClusterSize, false, TileN>(stage, ctaIdx, n, kFirst, expert),
-                CacheHint::EvictLast, uint16_t((1u << ClusterSize) - 1u));
+                hal::w4ScaleTmaTile<TileK, ClusterSize, false, TileN>(stage, ctaIdx, n, kFirst, expert), actHint,
+                uint16_t((1u << ClusterSize) - 1u));
           }
         }
       }
